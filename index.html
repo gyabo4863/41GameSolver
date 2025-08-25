@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>４１ Game を解く</title>
+<style>
+ body { font-family: sans-serif; text-align: center; margin: 0; padding: 1rem; }
+ .board { display: grid; grid-template-columns: repeat(9, 40px); justify-content: center; margin: 20px auto; }
+ .cell {
+     width: 40px; /* セルの幅 */
+     height: 40px; /* セルの高さ */
+     border: 2px solid #ccc; /* セルの境界線 */
+     border-radius: 50%; /* 円形にするための設定 */
+     display: flex; /* 中身を中央に配置 */
+     align-items: center; /* 縦に中央揃え */
+     justify-content: center; /* 横に中央揃え */
+     margin: 2px; /* セル間の余白 */
+     background: #f0f0f0; /* セルの背景色 */
+     cursor: pointer; /* カーソルをポインタに */
+ }
+ .peg { background: #000; width: 30px; height: 30px; border-radius: 50%; } /* ペグのスタイル */
+ .hole { background: #fff; width: 30px; height: 30px; border-radius: 50%; border: 1px solid #000; } /* 穴のスタイル */
+ .controls { margin: 1em; }
+ progress { width: 80%; height: 20px; }
+ .solution-item { margin: .4em; cursor: pointer; color: blue; text-decoration: underline; display: inline-block; }
+ .download-link { margin-left: .5em; color: black; text-decoration: none; font-size: .8em; }
+</style>
+</head>
+<body>
+<h1>４１ Game を解く</h1>
+
+<div class="controls">
+  <button onclick="startManualMode()">手動モード</button>
+  <button onclick="startSearch()">別解探索</button>
+  <p><progress id="progressBar" value="0" max="100"></progress></p>
+  <p id="status">準備中…</p>
+</div>
+
+<div class="board" id="board"></div>
+<div id="solutionList"></div>
+
+<script>
+  const SIZE = 9; // ボードのサイズ
+  const initialBoard = [
+    [null, null, null, null, null, null, null, null, null],
+    [null, null, null, 1, 1, 1, null, null, null],
+    [null, null, 1, 1, 1, 1, 1, null, null],
+    [null, 1, 1, 1, 1, 1, 1, 1, null],
+    [null, 1, 1, 1, 1, 0, 1, 1, null],
+    [null, 1, 1, 1, 1, 1, 1, 1, null],
+    [null, null, 1, 1, 1, 1, 1, null, null],
+    [null, null, null, 1, 1, 1, null, null, null],
+    [null, null, null, null, null, null, null, null, null],
+  ];
+
+  let currentBoard = JSON.parse(JSON.stringify(initialBoard)); // 現在のボード状態
+
+  function startSearch() {
+    try {
+      const worker = new Worker('solver.js');
+
+      worker.onmessage = e => {
+        const { type, data } = e.data;
+        if (type === 'debug') {
+          console.log(`ステップ: ${data.step}, 残りのスタック: ${data.stackLength}`);
+        } else if (type === 'move') {
+          drawBoardBits(BigInt(data)); // 途中経過を描画
+        } else if (type === 'progress') {
+          document.getElementById('progressBar').value = data * 100;
+          document.getElementById('status').textContent = `探索中... ${Math.round(data * 100)}% 完了`;
+        } else if (type === 'solution') {
+          appendSolution(data);
+        } else if (type === 'done') {
+          document.getElementById('status').textContent = `探索完了: ${data}件`;
+        }
+      };
+
+      // Workerに開始コマンドを送信
+      worker.postMessage({ cmd: 'start' });
+
+    } catch (error) {
+      console.error('Workerの読み込みに失敗しました:', error);
+    }
+  }
+
+  function drawBoardBits(bits) {
+    const board = document.getElementById('board');
+    board.innerHTML = ''; // ボードをクリア
+    var index = 0; // インデックス計算
+
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        const cell = document.createElement('div');
+
+        cell.className = 'cell';
+        if (initialBoard[y][x] !== null) {
+          if (bits & (1n << BigInt(index))) {
+            const peg = document.createElement('div');
+            peg.className = 'peg';
+            cell.appendChild(peg);
+          } else {
+            const hole = document.createElement('div');
+            hole.className = 'hole';
+            cell.appendChild(hole);
+          }
+        }
+
+        index++;
+
+        board.appendChild(cell); // セルをボードに追加
+      }
+    }
+  }
+
+  function appendSolution(data) {
+    const list = document.getElementById('solutionList');
+    const num = list.querySelectorAll('.solution-item').length + 1;
+    const item = document.createElement('span');
+    item.className = 'solution-item';
+    item.textContent = `解 ${num}`;
+    
+    item.onclick = () => {
+      // 解を描画
+      drawBoardBits(BigInt(data[data.length - 1])); // 最後の状態を描画
+    };
+
+    list.appendChild(item);
+    
+    const downloadLink = document.createElement('a');
+    downloadLink.className = 'download-link';
+    downloadLink.textContent = 'DL';
+    downloadLink.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
+    downloadLink.download = `solution_${num}.json`;
+    list.appendChild(downloadLink);
+    list.appendChild(document.createElement('br'));
+  }
+
+  function startManualMode() {
+    currentBoard = JSON.parse(JSON.stringify(initialBoard)); // ボードを初期化
+    drawBoard(currentBoard, handleManualClick); // ボードを描画
+    document.getElementById('status').textContent = '手動プレイモード';
+  }
+
+  function drawBoard(arr, onClick) {
+    const board = document.getElementById('board');
+    board.innerHTML = '';
+
+    for (let y = 0; y < SIZE; y++) {
+      for (let x = 0; x < SIZE; x++) {
+        const cell = document.createElement('div');
+        cell.className = 'cell';
+        if (arr[y][x] !== null && onClick) {
+          cell.onclick = () => onClick(x, y); // セルがクリックされたときの処理
+        }
+        if (arr[y][x] === 1) {
+          const peg = document.createElement('div');
+          peg.className = 'peg';
+          cell.appendChild(peg);
+        } else if (arr[y][x] === 0) {
+          const hole = document.createElement('div');
+          hole.className = 'hole';
+          cell.appendChild(hole);
+        }
+        board.appendChild(cell);
+      }
+    }
+  }
+
+  function handleManualClick(x, y) {
+    console.log(`Clicked on cell: (${x}, ${y})`);
+
+    // クリックしたセルがペグであれば、選択処理を行う
+    if (currentBoard[y][x] === 1) {
+      // すでに選択されているペグを解除する
+      if (selectedPeg) {
+        const [sx, sy] = selectedPeg;
+        // 元のペグのスタイルを元に戻す
+        drawBoard(currentBoard, handleManualClick);
+        selectedPeg = null; // 選択解除
+      } else {
+        // 新たにペグを選択
+        selectedPeg = [x, y];
+        highlightPeg(x, y); // ペグをハイライト
+      }
+    } else if (currentBoard[y][x] === 0) {
+      // 穴を選択した場合の処理
+      if (selectedPeg) {
+        const [sx, sy] = selectedPeg;
+
+        // 移動可能かどうかを確認
+        if (canJump(currentBoard, sx, sy, x, y)) {
+          currentBoard = doJump(currentBoard, sx, sy, x, y); // ジャンプ処理
+          drawBoard(currentBoard, handleManualClick); // ボードを再描画
+          selectedPeg = null; // 選択解除
+        } else {
+          alert('その位置には移動できません。'); // エラーメッセージ
+        }
+      }
+    }
+  }
+
+  // ペグをハイライトする関数
+  function highlightPeg(x, y) {
+    const board = document.getElementById('board');
+    const cellIndex = y * SIZE + x;
+    const cell = board.children[cellIndex];
+
+    if (cell) {
+      cell.style.backgroundColor = 'yellow'; // ハイライト色
+    }
+  }
+
+  // 移動可能か確認する関数
+  function canJump(board, sx, sy, tx, ty) {
+    const dx = tx - sx;
+    const dy = ty - sy;
+
+    if (Math.abs(dx) === 2 && dy === 0) {
+      const middleX = sx + dx / 2;
+      const middleY = sy;
+      return board[sy][middleX] === 1 && board[ty][tx] === 0; // 横移動
+    } else if (Math.abs(dy) === 2 && dx === 0) {
+      const middleX = sx;
+      const middleY = sy + dy / 2;
+      return board[middleY][sx] === 1 && board[ty][tx] === 0; // 縦移動
+    }
+    return false; // 移動不可
+  }
+
+  // ジャンプ処理を行う関数
+  function doJump(board, sx, sy, tx, ty) {
+    const newBoard = JSON.parse(JSON.stringify(board)); // ボードのクローンを作成
+    const dx = tx - sx;
+    const dy = ty - sy;
+
+    // ペグを移動させる
+    newBoard[sy][sx] = 0; // 元の位置を穴にする
+    newBoard[sy + dy / 2][sx + dx / 2] = 0; // 中間のペグを取り除く
+    newBoard[ty][tx] = 1; // 新しい位置にペグを置く
+
+    return newBoard; // 新しいボードを返す
+  }
+
+  // 初期描画
+  drawBoard(initialBoard);
+</script>
+
+</body>
+</html>
